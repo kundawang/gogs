@@ -297,6 +297,28 @@ export const ADMIN_OPERATIONS = [
 
 export type AdminOperation = (typeof ADMIN_OPERATIONS)[number];
 
+// AdminOperationStatus is the server-side state of the maintenance lock. It
+// survives a page refresh, unlike the mutation state of the current tab.
+export interface AdminOperationStatus {
+  running: boolean;
+  // Present only while an operation runs.
+  operation?: AdminOperation;
+  // When the running operation took the lock, present only while it runs.
+  startedAt?: string;
+}
+
+export function fetchAdminOperationStatus(signal?: AbortSignal) {
+  return fetchJSON<AdminOperationStatus>(adminURL("/operations"), signal);
+}
+
+export function adminOperationStatusQuery() {
+  return queryOptions({
+    queryKey: ["admin", "operation-status"] as const,
+    queryFn: ({ signal }) => inTime((limited) => fetchAdminOperationStatus(limited), signal),
+    retry: retryOnce,
+  });
+}
+
 // runAdminOperation runs a maintenance task and returns the message telling
 // it succeeded.
 export async function runAdminOperation(op: AdminOperation) {

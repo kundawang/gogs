@@ -1,4 +1,4 @@
-import { type MutationState, useMutation, useMutationState } from "@tanstack/react-query";
+import { type MutationState, useMutation, useMutationState, useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert, CircleCheck, LoaderCircle, Minus, Play, Search } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,6 +19,7 @@ import {
   type AdminOperation,
   type AdminReportRow,
   type AdminReportSection,
+  adminOperationStatusQuery,
   runAdminOperation,
   sendAdminTestMail,
 } from "@/lib/queries/admin";
@@ -219,11 +220,23 @@ const OPERATION_KEY = ["admin", "operation"];
 
 type OperationRun = MutationState<OperationOutcome, Error, AdminOperation>;
 
+// POLL_INTERVAL_MS is how often the page asks the server which maintenance
+// operation holds the lock while one runs, so a state started in another tab
+// shows here too.
+const POLL_INTERVAL_MS = 5_000;
+
 // AdminOperations lists the maintenance tasks of the site by what they are
 // for, each run with its own button and showing how its last run ended. One
 // task runs at a time, since each works through every repository or user.
 export function AdminOperations() {
   const { t } = useTranslation();
+  // The server holds the lock, so the state is still known after a refresh or
+  // from another tab. It is polled only while an operation runs.
+  const statusQuery = useQuery({
+    ...adminOperationStatusQuery(),
+    refetchInterval: (query) => (query.state.data?.running ? POLL_INTERVAL_MS : false),
+  });
+  const serverRunningOp = statusQuery.data?.running ? statusQuery.data.operation : undefined;
   const run = useMutation({
     mutationKey: OPERATION_KEY,
     // The runs outlive the page, see `runs`.
@@ -242,6 +255,7 @@ export function AdminOperations() {
       return { ...outcome, ms: performance.now() - started };
     },
     onError: (err) => toastError(err),
+    onSettled: () => void statusQuery.refetch(),
   });
   // The page reads the runs from the cache of React Query instead of its own
   // state, oldest first. An operation goes on after the viewer left the page,
@@ -256,10 +270,20 @@ export function AdminOperations() {
   for (const state of runs) {
     if (state.variables && state.data) outcomes[state.variables] = { outcome: state.data, runAt: state.submittedAt };
   }
-  const runningOp = runs.find((state) => state.status === "pending")?.variables;
+  const localRunningOp = runs.find((state) => state.status === "pending")?.variables;
+  const runningOp = localRunningOp ?? serverRunningOp;
   return (
     <div className="grid gap-4">
       <AdminPageHeader title={t("admin.dashboard.operations")} description={t("admin.operations_desc")} />
+      {serverRunningOp && serverRunningOp !== localRunningOp ? (
+        <p
+          role="status"
+          className="flex items-center gap-2 rounded-md border border-(--color-border) bg-(--color-surface) px-4 py-2 text-sm"
+        >
+          <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+          {t("admin.operations.refresh_running")} {t(OPERATIONS[serverRunningOp].label)}
+        </p>
+      ) : null}
       <Card className="@container overflow-hidden">
         {OPERATION_GROUPS.map((group) => (
           <section key={group.id} aria-labelledby={`operations-${group.id}`}>

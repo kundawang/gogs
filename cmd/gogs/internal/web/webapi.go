@@ -417,6 +417,7 @@ func mountWebAPIRoutes(f *flamego.Flame) {
 		f.Group("/orgs/{org}/dashboard", dashboardRoutes, requireAuthenticated, withDashboardOwner)
 		f.Group("/admin", func() {
 			f.Get("/dashboard", getAdminDashboard)
+			f.Get("/operations", getAdminOperationStatus)
 			f.Post("/operations/{name}", postAdminOperation)
 			f.Get("/config", getAdminConfig)
 			f.Post("/config/test-mail", bindJSON(adminTestMailRequest{}), postAdminTestMail)

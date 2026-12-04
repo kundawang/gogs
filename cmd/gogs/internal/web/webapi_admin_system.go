@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -228,38 +229,24 @@ func getAdminDashboard(logger *logx.Logger, c flamego.Context, l i18n.Locale) (s
 }
 
 // adminOperations are the maintenance tasks an admin can run from the
-// dashboard, by name, with the key of the message shown when one succeeds.
+// dashboard, by name, with the key of the message shown when one succeeds. The
+// context is the one of the request, so a task that selects on it stops when
+// the request is given up and the lock is released.
 var adminOperations = map[string]struct {
-	run        func(*logx.Logger) error
+	run        func(ctx context.Context, logger *logx.Logger) error
 	successKey string
 }{
-	"delete-inactive-users": {func(*logx.Logger) error { return database.Handle.Users().DeleteInactivated() }, "admin::dashboard.delete_inactivate_accounts_success"},
-	"delete-repo-archives":  {func(*logx.Logger) error { return database.DeleteRepositoryArchives() }, "admin::dashboard.delete_repo_archives_success"},
-	"delete-missing-repos":  {database.DeleteMissingRepositories, "admin::dashboard.delete_missing_repos_success"},
-	"git-gc-repos":          {func(*logx.Logger) error { return database.GitGcRepos() }, "admin::dashboard.git_gc_repos_success"},
-	"resync-ssh-keys":       {func(*logx.Logger) error { return database.Handle.PublicKeys().RewriteAuthorizedKeys() }, "admin::dashboard.resync_all_sshkeys_success"},
-	"resync-repo-hooks":     {func(*logx.Logger) error { return database.SyncRepositoryHooks() }, "admin::dashboard.resync_all_hooks_success"},
-	"reinit-missing-repos":  {database.ReinitMissingRepositories, "admin::dashboard.reinit_missing_repos_success"},
+	"delete-inactive-users": {func(context.Context, *logx.Logger) error { return database.Handle.Users().DeleteInactivated() }, "admin::dashboard.delete_inactivate_accounts_success"},
+	"delete-repo-archives":  {func(context.Context, *logx.Logger) error { return database.DeleteRepositoryArchives() }, "admin::dashboard.delete_repo_archives_success"},
+	"delete-missing-repos":  {func(_ context.Context, logger *logx.Logger) error { return database.DeleteMissingRepositories(logger) }, "admin::dashboard.delete_missing_repos_success"},
+	"git-gc-repos":          {func(context.Context, *logx.Logger) error { return database.GitGcRepos() }, "admin::dashboard.git_gc_repos_success"},
+	"resync-ssh-keys":       {func(context.Context, *logx.Logger) error { return database.Handle.PublicKeys().RewriteAuthorizedKeys() }, "admin::dashboard.resync_all_sshkeys_success"},
+	"resync-repo-hooks":     {func(context.Context, *logx.Logger) error { return database.SyncRepositoryHooks() }, "admin::dashboard.resync_all_hooks_success"},
+	"reinit-missing-repos":  {func(_ context.Context, logger *logx.Logger) error { return database.ReinitMissingRepositories(logger) }, "admin::dashboard.reinit_missing_repos_success"},
 }
 
 type adminMessage struct {
 	Message string `json:"message"`
-}
-
-func postAdminOperation(logger *logx.Logger, c flamego.Context, l i18n.Locale, admin *database.User) (statusCode int, resp any, err error) {
-	name := c.Param("name")
-	op, ok := adminOperations[name]
-	if !ok {
-		return http.StatusNotFound, nil, errors.New("operation not found")
-	}
-	if err = op.run(logger); err != nil {
-		logger.Error("Failed to run admin operation", "operation", name, "error", err)
-		// Admins need the reason to fix what failed, e.g., the repository that
-		// could not be collected.
-		return http.StatusInternalServerError, &bindingErrorResponse{Error: err.Error()}, nil
-	}
-	logger.Debug("Admin operation run", "operation", name, "adminName", admin.Name)
-	return http.StatusOK, &adminMessage{Message: l.Tr(op.successKey)}, nil
 }
 
 type adminConfig struct {
